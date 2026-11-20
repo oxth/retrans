@@ -51,9 +51,29 @@ describe("reordering tabs", () => {
     fireEvent.pointerDown(alpha, { button: 0, clientX: 50 });
     fireEvent.pointerMove(window, { clientX: 130 }); // alpha's middle at 50 + 80 = 130: not yet past beta's (154)
     fireEvent.pointerMove(window, { clientX: 160 }); // at 50 + 110 = 160: past it, so alpha lands after beta
-    expect(alpha.style.transform).toBe("translateX(110px)");
+    // A lifted copy follows the pointer; alpha's own place is an empty gap, and beta glides into it.
+    const ghost = document.body.querySelector<HTMLElement>(':scope > [aria-hidden="true"]')!;
+    expect(ghost).toHaveTextContent("alpha");
+    expect(ghost.style.position).toBe("fixed");
+    expect(ghost.style.left).toBe("110px");
+    expect(alpha.style.opacity).toBe("0");
+    expect(screen.getByRole("tab", { name: /beta/ }).closest<HTMLElement>("[data-tab-id]")!.style.transform).toBe("translateX(-104px)");
     fireEvent.pointerUp(window);
     expect(names()).toEqual(["beta", "alpha"]);
+    expect(ghost.isConnected).toBe(false);
+  });
+
+  it("Escape during a drag puts the tab back", async () => {
+    await twoProjects();
+    render(<TabBar />);
+    layOutTabs();
+    const alpha = screen.getByRole("tab", { name: /alpha/ }).closest<HTMLElement>("[data-tab-id]")!;
+    fireEvent.pointerDown(alpha, { button: 0, clientX: 50 });
+    fireEvent.pointerMove(window, { clientX: 160 });
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerUp(window);
+    expect(names()).toEqual(["alpha", "beta"]);
+    expect(alpha.style.opacity).toBe("");
   });
 
   it("a press that barely moves is a click, not a drag", async () => {

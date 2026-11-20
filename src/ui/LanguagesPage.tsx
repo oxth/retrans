@@ -1,7 +1,8 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { localesSnippet } from "../formats/next-i18next";
 import type { ProjectSession } from "../core/session";
 import { btnGhost, btnPrimary, Dialog, inputCls, btnSecondary, btnDanger } from "./Dialog";
+import { useDragReorder } from "./drag-reorder";
 import { Icon } from "./Icon";
 import { LocalePicker } from "./LocalePicker";
 import { languageWithCode, localeLabel } from "./locales";
@@ -43,55 +44,9 @@ export function LanguagesPage({ session, stats }: { session: ProjectSession; sta
     setSaid(`${languageWithCode(l)} moved to position ${i + delta + 2} of ${others.length + 1}.`);
   };
 
-  // Dragging a row by its grip: it follows the pointer, the rows it passes make room, and it lands where it's
-  // dropped. Pointer events, like the tab bar (the webview's file-drop handling can swallow HTML drag and drop).
-  const [drag, setDrag] = useState<{ l: string; dy: number; from: number; to: number; rects: Array<{ top: number; height: number }> } | null>(null);
-  const dragRef = useRef(drag);
-  const startDrag = (e: React.PointerEvent<HTMLElement>, l: string) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    const list = e.currentTarget.closest("ul");
-    if (!list) return;
-    const rects = [...list.querySelectorAll<HTMLElement>("[data-lang-row]")].map((el) => {
-      const r = el.getBoundingClientRect();
-      return { top: r.top, height: r.height };
-    });
-    const from = others.indexOf(l);
-    const startY = e.clientY;
-    dragRef.current = { l, dy: 0, from, to: from, rects };
-    setDrag(dragRef.current);
-    const moveTo = (ev: PointerEvent) => {
-      const d = dragRef.current;
-      if (!d) return;
-      const dy = ev.clientY - startY;
-      const me = d.rects[d.from];
-      const middle = me.top + me.height / 2 + dy;
-      const to = d.rects.filter((r, k) => k !== d.from && r.top + r.height / 2 < middle).length;
-      dragRef.current = { ...d, dy, to };
-      setDrag(dragRef.current);
-    };
-    const end = () => {
-      window.removeEventListener("pointermove", moveTo);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
-      const d = dragRef.current;
-      dragRef.current = null;
-      setDrag(null);
-      if (d && d.to !== d.from) place(d.l, d.to);
-    };
-    window.addEventListener("pointermove", moveTo);
-    window.addEventListener("pointerup", end);
-    window.addEventListener("pointercancel", end);
-  };
-  /** How far a row is drawn from its place during a drag. */
-  const offset = (k: number): number => {
-    if (!drag || k < 0) return 0;
-    if (k === drag.from) return drag.dy;
-    const room = drag.rects[drag.from].height;
-    if (drag.from < drag.to && k > drag.from && k <= drag.to) return -room;
-    if (drag.from > drag.to && k >= drag.to && k < drag.from) return room;
-    return 0;
-  };
+  // Dragging a row by its grip, like the tabs: a lifted copy follows the pointer, the other rows glide aside,
+  // and it settles into the gap.
+  const reorder = useDragReorder({ axis: "y", threshold: 2, onDrop: place });
 
   const addNs = () => {
     try {
@@ -123,21 +78,18 @@ export function LanguagesPage({ session, stats }: { session: ProjectSession; sta
           </button>
         </p>
       )}
-      <ul className="divide-y divide-line rounded-md border border-line">
+      <ul className="divide-y divide-line rounded-md border border-line" data-reorder-list>
         {shown.map((l) => {
           const s = stats.get(l) ?? { done: 0, total: 0 };
           const at = others.indexOf(l);
           const pct = s.total ? Math.round((s.done / s.total) * 100) : 100;
-          const dy = offset(at);
-          const dragged = drag?.l === l;
+          const dragged = reorder.dragging === l;
           return (
             <li
               key={l}
-              {...(l !== baseLocale ? { "data-lang-row": "" } : {})}
-              style={dy ? { transform: `translateY(${dy}px)` } : undefined}
-              className={`relative flex items-center gap-3 bg-surface px-3 py-2 text-sm ${
-                dragged ? "z-10 shadow-pop" : drag ? "transition-transform duration-150 motion-reduce:transition-none" : ""
-              }`}
+              {...(l !== baseLocale ? { "data-lang-row": "", "data-reorder-id": l } : {})}
+              style={reorder.itemStyle(at)}
+              className="relative flex items-center gap-3 bg-surface px-3 py-2 text-sm"
             >
               {/* The base is always first. The others move by dragging the grip, or with ↑ / ↓ while it has focus. */}
               <div className="w-6 shrink-0">
@@ -147,7 +99,7 @@ export function LanguagesPage({ session, stats }: { session: ProjectSession; sta
                     aria-label={`Reorder ${languageWithCode(l)}, position ${at + 2} of ${others.length + 1}. Use the up and down arrow keys.`}
                     title="Drag to reorder"
                     className={`flex touch-none rounded p-1 text-faint hover:bg-hover hover:text-fg ${dragged ? "cursor-grabbing" : "cursor-grab"}`}
-                    onPointerDown={(e) => startDrag(e, l)}
+                    onPointerDown={(e) => reorder.startDrag(e, l)}
                     onKeyDown={(e) => {
                       if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
                       e.preventDefault();

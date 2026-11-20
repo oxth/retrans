@@ -246,7 +246,10 @@ describe("languages", () => {
     const grip = rows[0].querySelector<HTMLElement>('[title="Drag to reorder"]')!; // de
     fireEvent.pointerDown(grip, { button: 0, clientY: 20 });
     fireEvent.pointerMove(window, { clientY: 105 }); // de's middle at 105: past ja (60) and th (100)
-    expect(rows[0].style.transform).toBe("translateY(85px)");
+    // de's place is an empty gap and a lifted copy follows the pointer; ja and th glide up into the gap.
+    expect(rows[0].style.opacity).toBe("0");
+    expect(rows[1].style.transform).toBe("translateY(-40px)");
+    expect(rows[2].style.transform).toBe("translateY(-40px)");
     fireEvent.pointerUp(window);
     expect(s.displayLocales()).toEqual(["en", "ja", "th", "de"]);
     expect(s.state.project.localeOrder).toEqual(["ja", "th", "de"]);
