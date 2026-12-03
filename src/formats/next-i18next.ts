@@ -46,6 +46,77 @@ async function readConfig(fs: Fs, root: string): Promise<StaticConfig | null> {
   return null;
 }
 
+/**
+ * localesPath is a folder (next-i18next's `<dir>/<locale>/<ns>.json`) or a pattern with "{locale}"
+ * and optionally "{ns}", e.g. "src/i18n/{ns}/{locale}.json" or "locales/{ns}.{locale}.json".
+ * A whole "{ns}/" segment may span folders ("ui/widget/en.json" -> ns "ui/widget") or be empty
+ * (-> ROOT_NS); without "{ns}" every file is ROOT_NS.
+ */
+export const ROOT_NS = "translation"; // i18next's default namespace name
+const MAX_DEPTH = 6;
+const LOCALE_RE = /^[a-z]{2,3}([-_][A-Za-z0-9]{2,8})*$/;
+/** Tried in order when nothing else matched; the root last since it walks the most. */
+const DETECT_PATTERNS = ["locales", "src/locales", "src/i18n", "i18n", "public/locales", "translations", ""].map((d) =>
+  joinPath(d, "{ns}", "{locale}.json"),
+);
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export interface Layout {
+  pattern: string;
+  dir: string; // static folder before the first placeholder ("" = root)
+  depth: number; // listFiles depth below dir
+  re: RegExp; // matches a path relative to dir
+  groups: ("locale" | "ns")[];
+  strictLocale: boolean; // {locale} is in the file name, so it must look like a locale code
+}
+
+export function layoutOf(localesPath: string): Layout {
+  const pattern = localesPath.includes("{locale}") ? localesPath : `${localesPath.replace(/\/+$/, "")}/{locale}/{ns}.json`;
+  const segs = pattern.replace(/^\.?\//, "").split("/");
+  const first = Math.max(0, segs.findIndex((x) => x.includes("{")));
+  const rest = segs.slice(first).join("/");
+  const groups: ("locale" | "ns")[] = [];
+  const src = rest
+    .split(/(\{ns\}\/|\{ns\}|\{locale\})/)
+    .map((part) => {
+      if (part === "{ns}/") return groups.push("ns"), "(?:(.+)/)?";
+      if (part === "{ns}" || part === "{locale}") return groups.push(part === "{ns}" ? "ns" : "locale"), "([^/]+)";
+      return escapeRe(part);
+    })
+    .join("");
+  return {
+    pattern,
+    dir: joinPath(...segs.slice(0, first)),
+    depth: rest.includes("{ns}/") ? MAX_DEPTH : segs.length - first,
+    re: new RegExp(`^${src}$`),
+    groups,
+    strictLocale: segs[segs.length - 1].includes("{locale}"),
+  };
+}
+
+/** {locale, ns} for a path relative to the layout's dir, or null when it isn't a locale file. */
+function matchEntry(l: Layout, rel: string): { locale: string; ns: string } | null {
+  const m = l.re.exec(rel);
+  if (!m) return null;
+  let locale = "";
+  let ns = ROOT_NS;
+  l.groups.forEach((g, i) => {
+    const v = m[i + 1];
+    if (g === "locale") locale ||= v;
+    else if (v) ns = v;
+  });
+  if (!locale || (l.strictLocale && !LOCALE_RE.test(locale))) return null;
+  if (rel.split("/").some((p) => p.startsWith(".") || p === "node_modules")) return null;
+  return { locale, ns };
+}
+
+function patternPath(localesPath: string, locale: string, ns: string): string {
+  const { pattern } = layoutOf(localesPath);
+  const p = ns === ROOT_NS ? pattern.split("{ns}/").join("") : pattern;
+  return joinPath(p.split("{ns}").join(ns).split("{locale}").join(locale));
+}
+
 interface Entry {
   locale: string;
   ns: string;
@@ -53,22 +124,18 @@ interface Entry {
 }
 
 async function listEntries(fs: Fs, root: string, localesPath: string): Promise<Entry[]> {
+  const l = layoutOf(localesPath);
   let files: string[];
   try {
-    files = await fs.listFiles(joinPath(root, localesPath), 2);
+    files = await fs.listFiles(joinPath(root, l.dir), l.depth);
   } catch (err) {
     if (err instanceof FsError && err.code === "NotFound") return [];
     throw err;
   }
   const out: Entry[] = [];
   for (const f of files) {
-    const parts = f.split("/");
-    if (parts.length !== 2 || !parts[1].endsWith(".json")) continue;
-    out.push({
-      locale: parts[0],
-      ns: parts[1].slice(0, -".json".length),
-      relPath: joinPath(localesPath, f),
-    });
+    const hit = matchEntry(l, f);
+    if (hit) out.push({ ...hit, relPath: joinPath(l.dir, f) });
   }
   return out;
 }
@@ -109,11 +176,20 @@ const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 async function detect(fs: Fs, root: string): Promise<DetectResult | null> {
   const cfg = await readConfig(fs, root);
-  return detectAt(fs, root, cfg?.localePath ?? DEFAULT_LOCALES_PATH, cfg);
+  const found = await detectAt(fs, root, cfg?.localePath ?? DEFAULT_LOCALES_PATH, cfg);
+  if (found || cfg) return found;
+  for (const pattern of DETECT_PATTERNS) {
+    // The root is only walked when it has a <locale>.json of its own, so a code repo isn't scanned.
+    const top = layoutOf("{locale}.json");
+    if (!layoutOf(pattern).dir && !(await fs.listFiles(root, 1).catch(() => [])).some((f) => matchEntry(top, f))) continue;
+    const d = await detectAt(fs, root, pattern);
+    if (d) return d;
+  }
+  return null;
 }
 
 /**
- * Detection over the `<locale>/<ns>.json` layout at `localesPath` (root-relative). Without a
+ * Detection over the layout `localesPath` describes (a folder or a pattern, see layoutOf) (root-relative). Without a
  * config, null when no files are found. Locales sorted by name; baseLocale only from the config.
  */
 export async function detectAt(
@@ -251,7 +327,7 @@ export const nextI18nextAdapter: FormatAdapter = {
   format: "next-i18next",
   detect,
   load,
-  filePath: (opts, locale, ns) => joinPath(opts.localesPath, locale, `${ns}.json`),
+  filePath: (opts, locale, ns) => patternPath(opts.localesPath, locale, ns),
   jsonPath(file, key) {
     return file.segIndex.get(key) ?? (file.shape === "flat" ? [key] : key.split("."));
   },

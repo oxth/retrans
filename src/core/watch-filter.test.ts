@@ -65,3 +65,13 @@ describe("isSourceChange (workspace TS source)", () => {
     expect(isRelevantChange(["/p/src/app.tsx"], scope)).toBe(false);
   });
 });
+
+describe("isRelevantChange, next-i18next [<ns>/]<locale>.json layout", () => {
+  it("watches the base folder, or any .json at the root", () => {
+    const at = (localesPath: string, p: string) => isRelevantChange([p], { root: "/p", format: "next-i18next", localesPath });
+    expect(at("src/i18n/{ns}/{locale}.json", "/p/src/i18n/ui/en.json")).toBe(true);
+    expect(at("src/i18n/{ns}/{locale}.json", "/p/src/app.ts")).toBe(false);
+    expect(at("{ns}/{locale}.json", "/p/ui/widget/th.json")).toBe(true);
+    expect(at("{ns}/{locale}.json", "/p/readme.md")).toBe(false);
+  });
+});

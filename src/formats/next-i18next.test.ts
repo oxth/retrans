@@ -133,3 +133,61 @@ describe("next-i18next onLocalesChanged", () => {
     expect(fs.writes).toEqual([]);
   });
 });
+
+describe("next-i18next [<ns>/]<locale>.json layout", () => {
+  const files = {
+    "/project/en.json": '{ "a": { "b": "Hi" } }',
+    "/project/th.json": '{ "a": { "b": "สวัสดี" } }',
+    "/project/ui/widget/en.json": '{ "x": "X" }',
+    "/project/ui/widget/th.json": '{ "x": "เอ็กซ์" }',
+    "/project/package.json": "{}",
+  };
+
+  it("detects locale-named files at the root, folders as namespaces", async () => {
+    const r = await adapter.detect(new MemoryFs(files), R);
+    expect(r).toMatchObject({ localesPath: "{ns}/{locale}.json", locales: ["en", "th"], namespaces: ["translation", "ui/widget"], keyCount: 2 });
+  });
+
+  it("loads cells and maps namespaces back to their files", async () => {
+    const opts = { baseLocale: "en", localesPath: "{ns}/{locale}.json" };
+    const { data, errors } = await adapter.load(new MemoryFs(files), R, opts);
+    expect(errors).toEqual([]);
+    expect(data.values.get(keyId("ui/widget", "x"))?.get("th")).toEqual({ kind: "text", text: "เอ็กซ์" });
+    expect(adapter.filePath(opts, "th", "translation")).toBe("th.json");
+    expect(adapter.filePath(opts, "ja", "ui/widget")).toBe("ui/widget/ja.json");
+    expect(adapter.filePath({ baseLocale: "en", localesPath: "src/i18n/{ns}/{locale}.json" }, "en", "home")).toBe("src/i18n/home/en.json");
+  });
+
+  it("finds the layout under src/i18n", async () => {
+    const r = await adapter.detect(new MemoryFs({ "/project/src/i18n/en.json": '{"k":"v"}', "/project/src/i18n/pt-BR.json": "{}" }), R);
+    expect(r).toMatchObject({ localesPath: "src/i18n/{ns}/{locale}.json", locales: ["en", "pt-BR"] });
+  });
+});
+
+describe("next-i18next custom file patterns", () => {
+  it("loads <ns>.<locale>.json and writes new files the same way", async () => {
+    const fs = new MemoryFs({
+      "/project/locales/home.en.json": '{ "t": "Home" }',
+      "/project/locales/home.th.json": '{ "t": "หน้าแรก" }',
+      "/project/locales/readme.md": "x",
+    });
+    const opts = { baseLocale: "en", localesPath: "locales/{ns}.{locale}.json" };
+    const { data } = await adapter.load(fs, R, opts);
+    expect(data.locales).toEqual(["en", "th"]);
+    expect(data.namespaces).toEqual(["home"]);
+    expect(data.values.get(keyId("home", "t"))?.get("th")).toEqual({ kind: "text", text: "หน้าแรก" });
+    expect(adapter.filePath(opts, "ja", "home")).toBe("locales/home.ja.json");
+  });
+
+  it("without {ns}, every file is one namespace", async () => {
+    const fs = new MemoryFs({ "/project/i18n/messages_en.json": '{ "a": "A" }', "/project/i18n/messages_th.json": "{}" });
+    const opts = { baseLocale: "en", localesPath: "i18n/messages_{locale}.json" };
+    const { data } = await adapter.load(fs, R, opts);
+    expect(data.namespaces).toEqual(["translation"]);
+    expect(adapter.filePath(opts, "th", "translation")).toBe("i18n/messages_th.json");
+  });
+
+  it("a plain folder still means <locale>/<ns>.json", () => {
+    expect(adapter.filePath({ baseLocale: "en", localesPath: "public/locales" }, "th", "common")).toBe("public/locales/th/common.json");
+  });
+});

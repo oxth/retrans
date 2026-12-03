@@ -704,3 +704,13 @@ describe("designer fit marks", () => {
     expect(again.fitOf(id, "th")?.note).toBe("cut off");
   });
 });
+
+describe("namespaces under a file pattern without {ns}", () => {
+  it("refuses a namespace that would share the one file", async () => {
+    const fs = new MemoryFs({ "/project/i18n/messages_en.json": '{ "a": "A" }' });
+    const d = (await detectProject(fs, R)) ?? { format: "next-i18next" as const, baseLocale: "en", locales: ["en"], namespaces: [], localesPath: "", keyCount: 0 };
+    const s = await ProjectSession.open(fs, R, d, { baseLocale: "en", localesPath: "i18n/messages_{locale}.json" });
+    expect(() => s.addNamespace("other")).toThrow(/share a file/);
+    expect(() => s.renameNamespace("translation", "other")).toThrow(/share a file/);
+  });
+});

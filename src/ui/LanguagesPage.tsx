@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { localesSnippet } from "../formats/next-i18next";
+import { localesSnippet, nextI18nextAdapter } from "../formats/next-i18next";
 import type { ProjectSession } from "../core/session";
 import { btnGhost, btnPrimary, Dialog, inputCls, btnSecondary, btnDanger } from "./Dialog";
 import { useDragReorder } from "./drag-reorder";
@@ -218,7 +218,7 @@ function GroupsSection({
     counts.set(g, (counts.get(g) ?? 0) + 1);
   }
   const word = isWs ? "group" : "namespace";
-  const fileOf = (g: string) => `${session.opts.localesPath}/${baseLocale}/${g}.json`;
+  const fileOf = (g: string) => nextI18nextAdapter.filePath(session.opts, baseLocale, g);
   return (
     <section aria-labelledby="groups-heading" className="mt-8">
       <h2 id="groups-heading" className="text-sm font-semibold">{isWs ? "Groups" : "Namespaces"}</h2>

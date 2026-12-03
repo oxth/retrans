@@ -1,5 +1,6 @@
 import type { Format } from "./model";
 import { STATE_PATH } from "./state-file";
+import { layoutOf } from "../formats/next-i18next";
 
 const SETTINGS_PATH = "project.inlang/settings.json";
 
@@ -67,6 +68,11 @@ export function isRelevantChange(paths: string[], scope: WatchScope): boolean {
     const before = i < 0 ? pattern : pattern.slice(0, i);
     dir = before.includes("/") ? before.slice(0, before.lastIndexOf("/")) : "";
     match = new RegExp("^" + pattern.split("{locale}").map(escapeRe).join("[^/]+") + "$");
+  } else if (pattern.includes("{locale}")) {
+    // next-i18next file pattern: its static folder counts; at the root, only paths it matches.
+    const l = layoutOf(pattern);
+    dir = l.dir;
+    if (!dir) match = l.re;
   }
   const exact = new Set([STATE_PATH, SETTINGS_PATH, ...(scope.extraPaths ?? []).map(trimRel)]);
   for (const raw of paths) {

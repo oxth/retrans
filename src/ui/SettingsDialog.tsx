@@ -290,7 +290,7 @@ function ProjectGeneral({ session }: { session: ProjectSession }) {
         </Row>
       </Group>
       <Group label="Files" footer={note ? <span role="status">{note}</span> : "Takes effect when you reopen the project."}>
-        <Row label="Locales path" hint={`Detected: ${detectedPath || "none"}. Change it only if detection picked the wrong folder.`} htmlFor="locales-path">
+        <Row label="Locales path" hint={`Detected: ${detectedPath || "none"}. Change it only if detection picked the wrong folder. Or a pattern with {locale} and {ns}, e.g. src/i18n/{ns}/{locale}.json or locales/{ns}.{locale}.json.`} htmlFor="locales-path">
           <input
             id="locales-path"
             aria-label="Locales path"

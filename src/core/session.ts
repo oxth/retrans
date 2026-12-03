@@ -833,10 +833,19 @@ export class ProjectSession {
     return [...(locales.includes(baseLocale) ? [baseLocale] : []), ...chosen, ...others.filter((l) => !chosen.includes(l))];
   }
 
+  /** A file pattern without "{ns}" maps every namespace to the same file, which would overwrite it. */
+  private assertOwnFile(ns: string): void {
+    const at = (n: string) => this.adapter.filePath(this.opts, this.data.baseLocale, n);
+    if (this.data.namespaces.some((n) => at(n) === at(ns))) {
+      throw new Error(`"${ns}" would share a file with another namespace. Add {ns} to the locales path to use more namespaces.`);
+    }
+  }
+
   addNamespace(ns: string): void {
     if (this.data.format !== "next-i18next") throw new Error("Namespaces are only supported for next-i18next");
     if (!ns || /[\\/]|::/.test(ns) || ns.startsWith(".")) throw new Error(`"${ns}" is not a valid namespace`);
     if (this.data.namespaces.includes(ns)) throw new Error(`Namespace "${ns}" already exists`);
+    this.assertOwnFile(ns);
     this.data.namespaces = [...this.data.namespaces, ns].sort();
     for (const locale of this.data.locales) {
       this.creates.set(this.adapter.filePath(this.opts, locale, ns), { locale, ns });
@@ -874,6 +883,7 @@ export class ProjectSession {
     if (!to || /[\\/]|::/.test(to) || to.startsWith(".")) throw new Error(`"${to}" is not a valid name`);
     if (to === from) return;
     if (this.data.namespaces.includes(to)) throw new Error(`"${to}" already exists`);
+    this.assertOwnFile(to);
     this.external(() => {
       const pairs = new Map<KeyId, KeyId>();
       for (const id of this.data.keyOrder) {
