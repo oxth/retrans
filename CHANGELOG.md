@@ -4,6 +4,21 @@ All notable changes to Retrans. Downloads are on the [releases page](https://git
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-03
+
+### What's new
+
+- **More translation folder layouts.** Retrans now opens projects where each language is a file named after it, such as `en.json` with namespaces in folders (`ui/widget/en.json`), and finds them in the usual folders on its own. For any other layout, set **Settings → Locales path** to a pattern with `{locale}` and `{ns}`, such as `locales/{ns}.{locale}.json` or `i18n/messages_{locale}.json`. New languages and namespaces are saved the same way.
+- **Languages in your own order.** On the **Languages** page, drag a language by its grip (or focus the grip and press ↑ / ↓). The table, list, sidebar, Languages menu and dialogs all follow that order, and it's saved in `.retrans/state.json` so your team shares it. The base language always stays first, and **Sort A–Z** goes back to the usual order.
+- **Reorder tabs** by dragging them along the tab bar, or with **View → Move Tab Left / Right** (Ctrl+Shift+PageUp / PageDown). The order comes back on the next launch.
+- **Add a language from the Translations view.** The toolbar's **Languages** menu ends with **Add language…**.
+
+### Improvements
+
+- **Smoother dragging.** A dragged tab or language lifts and follows the pointer, the others slide aside to show where it will land, and Escape puts it back.
+- **Language codes always show.** The table header reads name, code, then base on one line; a long name gives way with "…" but the code is never cut. In the list view, long codes like ZH-CN stay on one line.
+- **The designer's Fits check** sits right after its text instead of at the far edge of a wide row.
+
 ## [1.1.0] - 2026-11-21
 
 ### Improvements
@@ -206,6 +221,7 @@ First release.
 - **Crash recovery.** Unsaved edits are kept and offered back after a crash.
 - **Automatic updates** on macOS (Apple Silicon) and Windows.
 
+[1.2.0]: https://github.com/oxth/retrans/releases/tag/v1.2.0
 [1.1.0]: https://github.com/oxth/retrans/releases/tag/v1.1.0
 [1.0.0]: https://github.com/oxth/retrans/releases/tag/v1.0.0
 [0.8.0]: https://github.com/oxth/retrans/releases/tag/v0.8.0
