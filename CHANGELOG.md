@@ -4,6 +4,18 @@ All notable changes to Retrans. Downloads are on the [releases page](https://git
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-09
+
+### What's new
+
+- **Find translations anywhere.** When opening a folder finds no translations, Retrans now asks where they are instead of stopping. Choose any one translation file and Retrans works out the pattern for you (or type a folder or pattern). Each location shows right away which languages, how many namespaces and how many keys it finds, so you can check before opening. Retrans remembers the locations, so the project opens straight away next time, from Recents too.
+- **Translations in several places.** One project can read its files from more than one location, such as a `translation` folder next to each feature plus a shared `locales` folder. Add them in the Find translations window or in **Settings → Files**. If the same namespace turns up in two locations, the one higher in the list is used, and the other file is listed under the files that couldn't be read rather than being mixed in. New languages are saved next to each namespace's own files, and renaming a namespace keeps it where it is.
+- **Translation folders next to each feature** (such as `src/features/widget/translation/en.json`) are now found on their own when you open the project folder.
+
+### Improvements
+
+- **Settings → Files** lists the translation locations as rows, each with **Choose a file…** and a live check, instead of one text field. Drag a row by its grip (or focus the grip and press ↑ / ↓) to change the order. A location that matches no files can't be saved.
+
 ## [1.2.0] - 2026-12-03
 
 ### What's new
@@ -221,6 +233,7 @@ First release.
 - **Crash recovery.** Unsaved edits are kept and offered back after a crash.
 - **Automatic updates** on macOS (Apple Silicon) and Windows.
 
+[1.3.0]: https://github.com/oxth/retrans/releases/tag/v1.3.0
 [1.2.0]: https://github.com/oxth/retrans/releases/tag/v1.2.0
 [1.1.0]: https://github.com/oxth/retrans/releases/tag/v1.1.0
 [1.0.0]: https://github.com/oxth/retrans/releases/tag/v1.0.0
