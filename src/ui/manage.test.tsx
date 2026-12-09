@@ -497,10 +497,13 @@ describe("settings and load errors", () => {
     const s = await open(nested(), "app");
     await userEvent.click(screen.getByRole("button", { name: "Open settings" }));
     expect(screen.getByText(/Takes effect when you reopen the project/)).toBeInTheDocument();
-    await userEvent.clear(screen.getByLabelText("Locales path"));
-    await userEvent.type(screen.getByLabelText("Locales path"), "public/i18n");
-    await userEvent.click(screen.getByRole("button", { name: "Save path" }));
-    expect(s.state.project.localesPath).toBe("public/i18n");
+    const save = screen.getByRole("button", { name: "Save locations" });
+    expect(save).toBeDisabled(); // nothing changed yet
+    await userEvent.clear(screen.getByLabelText("Translation location"));
+    await userEvent.type(screen.getByLabelText("Translation location"), "public/locales/{{locale}/{{ns}.json");
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+    expect(s.state.project.localesPath).toBe("public/locales/{locale}/{ns}.json");
     expect(s.isDirty()).toBe(true);
   });
 
@@ -508,7 +511,7 @@ describe("settings and load errors", () => {
     await open(nested(), "app");
     await userEvent.click(screen.getByRole("button", { name: "Open settings" }));
     const dlg = screen.getByRole("dialog", { name: "Settings" });
-    expect(within(dlg).getByLabelText("Locales path")).toBeInTheDocument();
+    expect(within(dlg).getByLabelText("Translation location")).toBeInTheDocument();
     expect(within(dlg).queryByRole("radiogroup", { name: "Default view" })).toBeNull();
     expect(within(dlg).getByRole("button", { name: "Machine translation" })).toBeInTheDocument();
   });
@@ -560,19 +563,26 @@ describe("review fixes (UI)", () => {
     expect(useApp.getState().error).toMatch(/Resolve conflicts before saving/);
   });
 
-  it("#6 settings: saving the detected locales path creates no override; Reset to detected removes one", async () => {
+  it("#6 settings: a location that matches no files can't be saved; Reset to detected removes an override", async () => {
     const s = await open(nested(), "app");
     await userEvent.click(screen.getByRole("button", { name: "Open settings" }));
-    await userEvent.click(screen.getByRole("button", { name: "Save path" }));
-    expect(s.state.project.localesPath).toBeUndefined();
-    expect(s.isDirty()).toBe(false);
-    await userEvent.clear(screen.getByLabelText("Locales path"));
-    await userEvent.type(screen.getByLabelText("Locales path"), "public/i18n");
-    await userEvent.click(screen.getByRole("button", { name: "Save path" }));
-    expect(s.state.project.localesPath).toBe("public/i18n");
+    const save = screen.getByRole("button", { name: "Save locations" });
+    await userEvent.clear(screen.getByLabelText("Translation location"));
+    await userEvent.type(screen.getByLabelText("Translation location"), "public/i18n");
+    expect(await screen.findByText(/No translation files match this/)).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Add another location" }));
+    await userEvent.clear(screen.getByLabelText("Translation location 1"));
+    await userEvent.type(screen.getByLabelText("Translation location 1"), "public/locales");
+    await userEvent.click(screen.getByRole("button", { name: "Remove location 2" }));
+    expect(save).toBeDisabled(); // back to the detected path: nothing to save
+    await userEvent.type(screen.getByLabelText("Translation location"), "/{{locale}/{{ns}.json");
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+    expect(s.state.project.localesPath).toBe("public/locales/{locale}/{ns}.json");
     await userEvent.click(screen.getByRole("button", { name: "Reset to detected" }));
     expect(s.state.project.localesPath).toBeUndefined();
-    expect(screen.getByLabelText("Locales path")).toHaveValue("public/locales");
+    expect(screen.getByLabelText("Translation location")).toHaveValue("public/locales");
     expect(s.isDirty()).toBe(false);
   });
 });

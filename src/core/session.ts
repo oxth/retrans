@@ -765,13 +765,22 @@ export class ProjectSession {
    * changed on disk since it was read (the in-memory value is then written by the next save).
    */
   pinBaseLocale(locale: string): Promise<void> {
-    const run = this.saving.then(() => this.pinBaseLocaleNow(locale));
+    return this.pinProject("baseLocale", locale);
+  }
+
+  /** Same as pinBaseLocale, for a locales path the user pointed Retrans to (Find translations). */
+  pinLocalesPath(localesPath: string): Promise<void> {
+    return this.pinProject("localesPath", localesPath);
+  }
+
+  private pinProject(field: "baseLocale" | "localesPath", value: string): Promise<void> {
+    const run = this.saving.then(() => this.pinProjectNow(field, value));
     this.saving = run.catch(() => undefined);
     return run;
   }
 
-  private async pinBaseLocaleNow(locale: string): Promise<void> {
-    this.state.project.baseLocale = locale;
+  private async pinProjectNow(field: "baseLocale" | "localesPath", value: string): Promise<void> {
+    this.state.project[field] = value;
     this.stateTouched = true;
     if (this.stateError) return;
     const path = joinPath(this.root, STATE_PATH);
@@ -779,15 +788,15 @@ export class ProjectSession {
     if (disk !== this.stateDiskText) return;
     let text: string;
     if (disk === null) {
-      text = serializeState({ version: 1, project: { baseLocale: locale }, entries: {} });
+      text = serializeState({ version: 1, project: { [field]: value }, entries: {} });
     } else {
-      text = setAt(disk, ["project", "baseLocale"], locale, detectStyle(disk));
+      text = setAt(disk, ["project", field], value, detectStyle(disk));
       if (text === disk) return;
     }
     await this.fs.writeTextAtomic(path, text);
     this.stateDiskText = text;
     const baseline = JSON.parse(this.stateBaseline) as StateFile;
-    baseline.project.baseLocale = locale;
+    baseline.project[field] = value;
     this.stateBaseline = serializeState(baseline);
     this.emit();
   }
@@ -883,7 +892,13 @@ export class ProjectSession {
     if (!to || /[\\/]|::/.test(to) || to.startsWith(".")) throw new Error(`"${to}" is not a valid name`);
     if (to === from) return;
     if (this.data.namespaces.includes(to)) throw new Error(`"${to}" already exists`);
-    this.assertOwnFile(to);
+    const revert = this.adapter.renameNamespace?.(this.opts, from, to);
+    try {
+      this.assertOwnFile(to);
+    } catch (e) {
+      revert?.();
+      throw e;
+    }
     this.external(() => {
       const pairs = new Map<KeyId, KeyId>();
       for (const id of this.data.keyOrder) {

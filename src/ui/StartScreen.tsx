@@ -19,6 +19,7 @@ import { AppIcon } from "./AppIcon";
 import { Icon } from "./Icon";
 import { ImportTsDialog } from "./ImportTsDialog";
 import { NewProjectWizard } from "./NewProjectWizard";
+import { LocateDialog } from "./LocateDialog";
 import { OpenProjectDialog } from "./OpenProjectDialog";
 import { normRoot, savedBaseLocale, useApp } from "./store";
 import { FigmaWorkspaceDialog, figmaModesIn } from "./FigmaWorkspaceDialog";
@@ -42,6 +43,7 @@ export function StartScreen() {
   const [message, setMessage] = useState<string | null>(null);
   /** Figma Variables files found where no project was: offered as a new workspace. */
   const [figmaHere, setFigmaHere] = useState<{ root: string; modes: string[] } | null>(null);
+  const [locating, setLocating] = useState<string | null>(null);
   /** A package's folder that already holds that package (re-opened zip): offered instead of extracting. */
   const [existing, setExisting] = useState<string | null>(null);
 
@@ -171,7 +173,7 @@ export function StartScreen() {
     }
     const modes = await figmaModesIn(fs, root);
     if (modes.length) setFigmaHere({ root, modes });
-    else setMessage(NOTHING_FOUND);
+    else setLocating(root);
     return null;
   };
 
@@ -478,6 +480,20 @@ export function StartScreen() {
       {wizard && <NewProjectWizard onCancel={() => setWizard(false)} />}
       {importing && <ImportTsDialog {...importing} onCancel={() => setImporting(null)} />}
       {figmaHere && <FigmaWorkspaceDialog {...figmaHere} onClose={() => setFigmaHere(null)} />}
+      {locating && (
+        <LocateDialog
+          root={locating}
+          onCancel={() => {
+            setLocating(null);
+            setMessage(NOTHING_FOUND);
+          }}
+          onFound={async (detected) => {
+            const root = locating;
+            setLocating(null);
+            setPending({ root, detected, savedBase: await savedBaseLocale(fs, root, detected) });
+          }}
+        />
+      )}
       {existing && (
         <Dialog title="Package already open" onClose={() => setExisting(null)}>
           <p className="break-words text-sm">This package is already open in {existing}. Open it?</p>

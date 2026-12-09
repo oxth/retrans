@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { resolve } from "node:path";
 import { loadFixtureDir, MemoryFs } from "../platform/memory-fs";
 import { keyId } from "../core/model";
-import { nextI18nextAdapter as adapter } from "./next-i18next";
+import { nextI18nextAdapter as adapter, suggestPattern } from "./next-i18next";
 
 const fx = (name: string) => loadFixtureDir(resolve(__dirname, "../test/fixtures", name));
 const R = "/project";
@@ -162,6 +162,19 @@ describe("next-i18next [<ns>/]<locale>.json layout", () => {
     const r = await adapter.detect(new MemoryFs({ "/project/src/i18n/en.json": '{"k":"v"}', "/project/src/i18n/pt-BR.json": "{}" }), R);
     expect(r).toMatchObject({ localesPath: "src/i18n/{ns}/{locale}.json", locales: ["en", "pt-BR"] });
   });
+
+  it("finds per-feature translation folders under src, skipping JSON that isn't a language", async () => {
+    const fs = new MemoryFs({
+      "/project/src/features/widget/translation/en.json": '{"a":"A"}',
+      "/project/src/features/widget/translation/th.json": '{"a":"ก"}',
+      "/project/src/features/iot/translation/ui/widget-sidebar/en.json": '{"b":"B"}',
+      "/project/src/config/app.json": "{}",
+      "/project/src/data/api.json": "{}",
+    });
+    const r = await adapter.detect(fs, R);
+    expect(r).toMatchObject({ localesPath: "src/{ns}/{locale}.json", locales: ["en", "th"] });
+    expect(r!.namespaces).toEqual(["features/iot/translation/ui/widget-sidebar", "features/widget/translation"]);
+  });
 });
 
 describe("next-i18next custom file patterns", () => {
@@ -190,4 +203,64 @@ describe("next-i18next custom file patterns", () => {
   it("a plain folder still means <locale>/<ns>.json", () => {
     expect(adapter.filePath({ baseLocale: "en", localesPath: "public/locales" }, "th", "common")).toBe("public/locales/th/common.json");
   });
+});
+
+describe("next-i18next several locations", () => {
+  const files = {
+    "/project/src/a/translation/en.json": '{"x":"X"}',
+    "/project/src/a/translation/th.json": '{"x":"เอ็กซ์"}',
+    "/project/lib/locales/en/common.json": '{"c":"C"}',
+    "/project/lib/locales/th/common.json": '{"c":"ค"}',
+  };
+  const opts = { baseLocale: "en", localesPath: "src/{ns}/{locale}.json\nlib/locales" };
+
+  it("loads every location; a namespace already read from an earlier one is skipped and reported", async () => {
+    const fs = new MemoryFs({ ...files, "/project/src/common/en.json": '{"dup":"D"}' });
+    const { data, errors } = await adapter.load(fs, R, opts);
+    expect(data.namespaces).toEqual(["a/translation", "common"]);
+    expect(data.values.get(keyId("a/translation", "x"))?.get("th")).toEqual({ kind: "text", text: "เอ็กซ์" });
+    expect(data.values.has(keyId("common", "c"))).toBe(false);
+    expect(data.values.get(keyId("common", "dup"))?.get("en")).toEqual({ kind: "text", text: "D" });
+    expect(errors.map((e) => e.relPath)).toEqual(["lib/locales/en/common.json", "lib/locales/th/common.json"]);
+    expect(errors[0].message).toContain('Namespace "common" is already read from src/{ns}/{locale}.json');
+  });
+
+  it("writes a namespace back to the location it came from; a new one to the first location with {ns}", async () => {
+    await adapter.load(new MemoryFs(files), R, opts);
+    expect(adapter.filePath(opts, "ja", "common")).toBe("lib/locales/ja/common.json");
+    expect(adapter.filePath(opts, "ja", "a/translation")).toBe("src/a/translation/ja.json");
+    expect(adapter.filePath(opts, "en", "brand-new")).toBe("src/brand-new/en.json");
+  });
+
+  it("remembers where a namespace came from per project, even when two projects share the same path text", async () => {
+    const a = { ...opts };
+    const b = { ...opts };
+    await adapter.load(new MemoryFs(files), R, a); // common lives in lib/locales
+    await adapter.load(new MemoryFs({ "/project/src/common/en.json": '{"c":"C"}', "/project/lib/locales/en/x.json": "{}" }), R, b);
+    expect(adapter.filePath(a, "ja", "common")).toBe("lib/locales/ja/common.json");
+    expect(adapter.filePath(b, "ja", "common")).toBe("src/common/ja.json");
+  });
+
+  it("detect falls back to the locales path saved in .retrans/state.json", async () => {
+    const saved = "app/{ns}/{locale}.json";
+    const fs = new MemoryFs({
+      "/project/app/a/en.json": '{"x":"X"}',
+      "/project/app/a/th.json": '{"x":"X"}',
+      "/project/.retrans/state.json": JSON.stringify({ version: 1, project: { localesPath: saved }, entries: {} }),
+    });
+    expect(await adapter.detect(fs, R)).toMatchObject({ localesPath: saved, locales: ["en", "th"] });
+    expect(await adapter.detect(new MemoryFs({ "/project/app/a/en.json": "{}" }), R)).toBeNull();
+  });
+});
+
+describe("suggestPattern", () => {
+  it.each([
+    ["src/features/widget/translation/en.json", "src/{ns}/{locale}.json"],
+    ["en.json", "{ns}/{locale}.json"],
+    ["src/lib/i18n/locales/th/common.json", "src/lib/i18n/locales/{locale}/{ns}.json"],
+    ["i18n/messages_pt-BR.json", "i18n/messages_{locale}.json"],
+    ["locales/common.en.json", "locales/common.{locale}.json"],
+    ["src/config/app.json", null],
+    ["src/en.yaml", null],
+  ])("%s -> %s", (rel, want) => expect(suggestPattern(rel)).toBe(want));
 });

@@ -75,3 +75,13 @@ describe("isRelevantChange, next-i18next [<ns>/]<locale>.json layout", () => {
     expect(at("{ns}/{locale}.json", "/p/readme.md")).toBe(false);
   });
 });
+
+describe("isRelevantChange, several locations", () => {
+  it("counts a change in any listed location, and nothing outside them", () => {
+    const at = (p: string) =>
+      isRelevantChange([p], { root: "/p", format: "next-i18next", localesPath: "src/{ns}/{locale}.json\nlib/locales" });
+    expect(at("/p/src/features/a/translation/en.json")).toBe(true);
+    expect(at("/p/lib/locales/th/common.json")).toBe(true);
+    expect(at("/p/docs/readme.md")).toBe(false);
+  });
+});

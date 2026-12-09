@@ -12,6 +12,8 @@ export interface DetectResult {
   keyCount: number;
   /** Set when the folder is a Retrans workspace (next-i18next layout under .retrans/workspace). */
   workspace?: WorkspaceMeta;
+  /** The user pointed Retrans to the files (Find translations); localesPath is saved on open. */
+  located?: true;
 }
 
 export interface ProjectOptions {
@@ -46,6 +48,8 @@ export interface FormatAdapter {
   detect(fs: Fs, root: string): Promise<DetectResult | null>;
   load(fs: Fs, root: string, opts: ProjectOptions): Promise<LoadResult>;
   filePath(opts: ProjectOptions, locale: string, ns: string): string; // relative
+  /** Before a namespace rename: `to` takes `from`'s location (several locations). Returns a revert, used when the rename is refused. */
+  renameNamespace?(opts: ProjectOptions, from: string, to: string): () => void;
   jsonPath(file: LoadedFile, key: string): string[];
   encode(v: MessageValue): unknown;
   newFileStyle(files: LoadedFile[]): {

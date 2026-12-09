@@ -294,6 +294,10 @@ export const useApp = create<AppState>((set, get) => {
         await session.pinBaseLocale(opts.baseLocale).catch((e) => console.warn("could not record base language", e));
       }
     }
+    // Saved so the project reopens from Recents: detection falls back to it.
+    if (!prebuilt && d.located) {
+      await session.pinLocalesPath(d.localesPath).catch((e) => console.warn("could not record locales path", e));
+    }
     const name = root.split("/").filter(Boolean).pop() ?? root;
     try {
       await addRecent({ root, name, format: d.format });
@@ -752,7 +756,7 @@ async function openSession(fs: Fs, root: string, d: DetectResult, opts: ProjectO
   const effective: ProjectOptions = {
     baseLocale: opts.baseLocale,
     // A workspace's files always live in .retrans/workspace.
-    localesPath: d.workspace ? d.localesPath : (st.project.localesPath ?? opts.localesPath),
+    localesPath: d.workspace || d.located ? d.localesPath : (st.project.localesPath ?? opts.localesPath),
   };
   const session = await ProjectSession.open(fs, root, d, effective);
   // Translations never touched in Retrans get a record of the base text they stand for, so a

@@ -2,6 +2,7 @@ import { DEFAULT_STYLE, detectStyle, parseJson } from "../core/json-text";
 import { expandPluralKeys } from "../core/plurals";
 import { type CellMap, type KeyId, keyId, type MessageValue, type ProjectData } from "../core/model";
 import { type Fs, FsError, joinPath, normalizePath } from "../platform/fs";
+import { parseState, STATE_PATH } from "../core/state-file";
 import type {
   DetectResult,
   FileError,
@@ -56,9 +57,20 @@ export const ROOT_NS = "translation"; // i18next's default namespace name
 const MAX_DEPTH = 6;
 const LOCALE_RE = /^[a-z]{2,3}([-_][A-Za-z0-9]{2,8})*$/;
 /** Tried in order when nothing else matched; the root last since it walks the most. */
-const DETECT_PATTERNS = ["locales", "src/locales", "src/i18n", "i18n", "public/locales", "translations", ""].map((d) =>
+const DETECT_PATTERNS = ["locales", "src/locales", "src/i18n", "i18n", "public/locales", "translations", "src", ""].map((d) =>
   joinPath(d, "{ns}", "{locale}.json"),
 );
+
+const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
+/** Intl names the language, so "app.json" or "api.json" in a deep walk isn't taken for a locale. */
+function isKnownLanguage(locale: string): boolean {
+  const base = locale.split(/[-_]/)[0];
+  try {
+    return languageNames.of(base) !== base;
+  } catch {
+    return false;
+  }
+}
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -107,12 +119,31 @@ function matchEntry(l: Layout, rel: string): { locale: string; ns: string } | nu
     else if (v) ns = v;
   });
   if (!locale || (l.strictLocale && !LOCALE_RE.test(locale))) return null;
+  // A {ns}/ walk (e.g. "src/{ns}/{locale}.json") meets every JSON file in the tree.
+  if (l.strictLocale && l.depth === MAX_DEPTH && !isKnownLanguage(locale)) return null;
   if (rel.split("/").some((p) => p.startsWith(".") || p === "node_modules")) return null;
   return { locale, ns };
 }
 
-function patternPath(localesPath: string, locale: string, ns: string): string {
-  const { pattern } = layoutOf(localesPath);
+/** A locales path may list several locations (folders or patterns), one per line. */
+export function locationsOf(localesPath: string): string[] {
+  const locs = localesPath.split("\n").map((l) => l.trim()).filter(Boolean);
+  return locs.length > 1 ? locs : [locs[0] ?? localesPath];
+}
+
+/**
+ * Per open project (its session keeps one ProjectOptions for every load and write): namespace ->
+ * the location its files were read from, set by load() when the locales path lists several.
+ */
+const owners = new WeakMap<ProjectOptions, Map<string, string>>();
+
+function patternPath(localesPath: string, locale: string, ns: string, owner?: Map<string, string>): string {
+  const locs = locationsOf(localesPath);
+  // A namespace not read yet (new or renamed) goes to the first location with {ns} (a plain folder has one).
+  const loc = locs.length === 1
+    ? locs[0]
+    : (owner?.get(ns) ?? locs.find((l) => layoutOf(l).groups.includes("ns")) ?? locs[0]);
+  const { pattern } = layoutOf(loc);
   const p = ns === ROOT_NS ? pattern.split("{ns}/").join("") : pattern;
   return joinPath(p.split("{ns}").join(ns).split("{locale}").join(locale));
 }
@@ -123,8 +154,37 @@ interface Entry {
   relPath: string; // relative to root
 }
 
-async function listEntries(fs: Fs, root: string, localesPath: string): Promise<Entry[]> {
-  const l = layoutOf(localesPath);
+/**
+ * Files of every location. A file two locations both match is read once; a namespace already
+ * read from an earlier location is skipped and reported, so two files never fill the same cells.
+ */
+async function listEntries(
+  fs: Fs, root: string, localesPath: string,
+): Promise<{ entries: Entry[]; clashes: FileError[]; owner?: Map<string, string> }> {
+  const locs = locationsOf(localesPath);
+  if (locs.length === 1) return { entries: await listLocation(fs, root, locs[0]), clashes: [] };
+  const entries: Entry[] = [];
+  const clashes: FileError[] = [];
+  const owner = new Map<string, string>();
+  const seen = new Set<string>();
+  for (const loc of locs) {
+    for (const e of await listLocation(fs, root, loc)) {
+      if (seen.has(e.relPath)) continue;
+      seen.add(e.relPath);
+      const first = owner.get(e.ns);
+      if (first !== undefined && first !== loc) {
+        clashes.push({ relPath: e.relPath, message: `Namespace "${e.ns}" is already read from ${first}, so this file is skipped.` });
+        continue;
+      }
+      owner.set(e.ns, loc);
+      entries.push(e);
+    }
+  }
+  return { entries, clashes, owner };
+}
+
+async function listLocation(fs: Fs, root: string, location: string): Promise<Entry[]> {
+  const l = layoutOf(location);
   let files: string[];
   try {
     files = await fs.listFiles(joinPath(root, l.dir), l.depth);
@@ -185,7 +245,30 @@ async function detect(fs: Fs, root: string): Promise<DetectResult | null> {
     const d = await detectAt(fs, root, pattern);
     if (d) return d;
   }
-  return null;
+  // Where the user pointed Retrans when nothing was detected (Find translations, Settings).
+  const saved = parseState(await fs.readText(joinPath(root, STATE_PATH)).catch(() => null)).state.project.localesPath;
+  return saved ? detectAt(fs, root, saved) : null;
+}
+
+/**
+ * A locales path guessed from one translation file (root-relative), or null when no part of its
+ * path names a language. "src/a/translation/en.json" -> "src/{ns}/{locale}.json",
+ * "i18n/en/common.json" -> "i18n/{locale}/{ns}.json", "lang/messages_en.json" -> "lang/messages_{locale}.json".
+ */
+export function suggestPattern(relPath: string): string | null {
+  const segs = normalizePath(relPath).replace(/^\/+/, "").split("/");
+  const file = segs.pop() ?? "";
+  if (!file.endsWith(".json")) return null;
+  const name = file.slice(0, -".json".length);
+  const isLocale = (s: string) => LOCALE_RE.test(s) && isKnownLanguage(s);
+  // The whole first folder, so sibling features' translation folders are found too.
+  if (isLocale(name)) return joinPath(segs[0] ?? "", "{ns}", "{locale}.json");
+  if (segs.length && isLocale(segs[segs.length - 1])) return joinPath(...segs.slice(0, -1), "{locale}", "{ns}.json");
+  const parts = name.split(/([._])/);
+  const i = parts.findIndex(isLocale);
+  if (i < 0) return null;
+  parts[i] = "{locale}";
+  return joinPath(...segs, `${parts.join("")}.json`);
 }
 
 /**
@@ -195,7 +278,7 @@ async function detect(fs: Fs, root: string): Promise<DetectResult | null> {
 export async function detectAt(
   fs: Fs, root: string, localesPath: string, cfg: StaticConfig | null = null,
 ): Promise<DetectResult | null> {
-  const entries = await listEntries(fs, root, localesPath);
+  const { entries } = await listEntries(fs, root, localesPath);
   if (entries.length === 0 && !cfg) return null;
 
   const folderLocales = [...new Set(entries.map((e) => e.locale))].sort(byName);
@@ -227,7 +310,9 @@ export async function detectAt(
 
 async function load(fs: Fs, root: string, opts: ProjectOptions): Promise<LoadResult> {
   const { baseLocale, localesPath } = opts;
-  const entries = await listEntries(fs, root, localesPath);
+  const { entries, clashes, owner } = await listEntries(fs, root, localesPath);
+  if (owner) owners.set(opts, owner);
+  else owners.delete(opts);
   const locales = [
     baseLocale,
     ...[...new Set(entries.map((e) => e.locale))].filter((l) => l !== baseLocale).sort(byName),
@@ -239,7 +324,7 @@ async function load(fs: Fs, root: string, opts: ProjectOptions): Promise<LoadRes
   entries.sort((a, b) => rank(a.locale) - rank(b.locale) || byName(a.ns, b.ns));
 
   const files: LoadedFile[] = [];
-  const errors: FileError[] = [];
+  const errors: FileError[] = [...clashes];
   const values: CellMap = new Map();
   const baseOrder: KeyId[] = [];
   const baseSeen = new Set<KeyId>();
@@ -327,7 +412,16 @@ export const nextI18nextAdapter: FormatAdapter = {
   format: "next-i18next",
   detect,
   load,
-  filePath: (opts, locale, ns) => patternPath(opts.localesPath, locale, ns),
+  filePath: (opts, locale, ns) => patternPath(opts.localesPath, locale, ns, owners.get(opts)),
+  renameNamespace(opts, from, to) {
+    const owner = owners.get(opts);
+    const loc = owner?.get(from);
+    if (!owner || loc === undefined) return () => {};
+    // `from` stays recorded, so renaming back goes to the same place.
+    const prev = owner.get(to);
+    owner.set(to, loc);
+    return () => (prev === undefined ? owner.delete(to) : owner.set(to, prev));
+  },
   jsonPath(file, key) {
     return file.segIndex.get(key) ?? (file.shape === "flat" ? [key] : key.split("."));
   },

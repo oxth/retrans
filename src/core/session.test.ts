@@ -5,6 +5,7 @@ import { detectProject } from "../formats/detect";
 import { createWorkspace } from "../workspace/store";
 import { keyId } from "./model";
 import { STATE_PATH } from "./state-file";
+import { nextI18nextAdapter } from "../formats/next-i18next";
 import { KeyError, ProjectSession } from "./session";
 
 const R = "/project";
@@ -712,5 +713,43 @@ describe("namespaces under a file pattern without {ns}", () => {
     const s = await ProjectSession.open(fs, R, d, { baseLocale: "en", localesPath: "i18n/messages_{locale}.json" });
     expect(() => s.addNamespace("other")).toThrow(/share a file/);
     expect(() => s.renameNamespace("translation", "other")).toThrow(/share a file/);
+  });
+});
+
+describe("namespaces across several locations", () => {
+  const open = async () => {
+    const fs = new MemoryFs({
+      "/project/src/a/en.json": '{"x":"X"}',
+      "/project/src/a/th.json": '{"x":"เอ็กซ์"}',
+      "/project/lib/locales/en/common.json": '{"c":"C"}',
+      "/project/lib/locales/th/common.json": '{"c":"ค"}',
+      "/project/lib/flat/en.json": '{"f":"F"}',
+    });
+    const localesPath = "src/{ns}/{locale}.json\nlib/locales\nlib/flat/{locale}.json";
+    const d = { format: "next-i18next" as const, baseLocale: "en", locales: ["en", "th"], namespaces: [], localesPath, keyCount: 0 };
+    return { fs, s: await ProjectSession.open(fs, R, d, { baseLocale: "en", localesPath }) };
+  };
+
+  it("a renamed namespace keeps its location, also when renamed back", async () => {
+    const { fs, s } = await open();
+    s.renameNamespace("common", "shared");
+    await s.save();
+    expect(await fs.exists("/project/lib/locales/th/shared.json")).toBe(true);
+    expect(await fs.exists("/project/lib/locales/th/common.json")).toBe(false);
+    expect(await fs.exists("/project/src/shared/th.json")).toBe(false);
+    s.renameNamespace("shared", "common");
+    await s.save();
+    expect(await fs.exists("/project/lib/locales/th/common.json")).toBe(true);
+    expect(await fs.exists("/project/lib/locales/th/shared.json")).toBe(false);
+  });
+
+  it("a namespace in a location without {ns} can't be renamed, and the refusal leaves nothing behind", async () => {
+    const { s } = await open();
+    expect(() => s.renameNamespace("translation", "other")).toThrow(/share a file/);
+    // "other" was never created, so adding it later goes to the first location with {ns}.
+    s.addNamespace("other");
+    await s.save();
+    expect(s.data.namespaces).toContain("other");
+    expect(nextI18nextAdapter.filePath(s.opts, "en", "other")).toBe("src/other/en.json");
   });
 });

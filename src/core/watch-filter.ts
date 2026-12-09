@@ -1,6 +1,6 @@
 import type { Format } from "./model";
 import { STATE_PATH } from "./state-file";
-import { layoutOf } from "../formats/next-i18next";
+import { layoutOf, locationsOf } from "../formats/next-i18next";
 
 const SETTINGS_PATH = "project.inlang/settings.json";
 
@@ -59,6 +59,11 @@ export function isSourceChange(paths: string[], root: string, sourceDir: string)
  */
 export function isRelevantChange(paths: string[], scope: WatchScope): boolean {
   if (scope.sourceDir !== undefined && isSourceChange(paths, scope.root, scope.sourceDir)) return true;
+  // next-i18next may list several locations, one per line.
+  return locationsOf(scope.localesPath).some((localesPath) => isRelevantTo(paths, { ...scope, localesPath }));
+}
+
+function isRelevantTo(paths: string[], scope: WatchScope): boolean {
   const root = norm(scope.root);
   const pattern = trimRel(scope.localesPath);
   let dir = pattern;

@@ -93,7 +93,7 @@ describe("Settings window", () => {
     await openProjectInApp();
     await userEvent.click(await screen.findByRole("button", { name: "Open settings" }));
     expect(await screen.findByRole("dialog", { name: "Settings" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Locales path")).toBeInTheDocument();
+    expect(screen.getByLabelText("Translation location")).toBeInTheDocument();
     expect(nav().getByRole("button", { name: "Files", current: "page" })).toBeInTheDocument();
     await userEvent.click(nav().getByRole("button", { name: "Translation" }));
     expect(screen.getByLabelText("Translation provider for this project")).toBeInTheDocument();

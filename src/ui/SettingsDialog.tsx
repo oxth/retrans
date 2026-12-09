@@ -23,7 +23,8 @@ import { Icon, type IconName } from "./Icon";
 import { MtSettings } from "./MtSettings";
 import { useMt } from "./mt-store";
 import { ProjectMtSettings } from "./ProjectMtSettings";
-import { btnRow, fieldBase, GoToSectionContext, Group, radioKeys, Row, SectionLink, Segmented, UnsavedContext, useSaveNote } from "./settings-ui";
+import { btnRow, GoToSectionContext, Group, radioKeys, Row, SectionLink, Segmented, UnsavedContext, useReportUnsaved, useSaveNote } from "./settings-ui";
+import { joinLocations, LocationsEditor, splitLocations, useLocationChecks } from "./LocationsEditor";
 import { StartupSettings } from "./StartupSettings";
 import { type SettingsSection, updateUnseen, useApp } from "./store";
 import { UpdateSettings } from "./UpdateAvailableToast";
@@ -39,7 +40,7 @@ interface SectionDef {
 }
 
 const SECTIONS: SectionDef[] = [
-  { id: "project", label: "Files", hint: "Where this project's translation files live", icon: "folder", keywords: "locales path folder files", project: true },
+  { id: "project", label: "Files", hint: "Where this project's translation files live", icon: "folder", keywords: "locales path translation locations folder files", project: true },
   { id: "translation", label: "Translation", hint: "This project's provider and instructions", icon: "languages", keywords: "provider instructions prompt language", project: true },
   { id: "figma", label: "Figma", hint: "Figma folder, modes and import", icon: "layers", keywords: "figma modes import variables", project: true },
   { id: "general", label: "General", hint: "What happens when Retrans starts", icon: "sliders", keywords: "startup open reopen launch start screen" },
@@ -270,16 +271,24 @@ function SectionBody({ id, session, version }: { id: SettingsSection; session: P
 
 /** Project → General: the folder and the locales path override (single projects only). */
 function ProjectGeneral({ session }: { session: ProjectSession }) {
+  const fs = useApp((s) => s.fs);
   const detectedPath = useApp((s) => s.detected?.localesPath) ?? session.opts.localesPath;
   const override = session.state.project.localesPath;
-  const [path, setPath] = useState(override ?? session.opts.localesPath ?? "");
+  // Found only through the saved path (Find translations): clearing it would stop the project opening.
+  const onlySaved = override !== undefined && override === detectedPath;
+  const current = override ?? session.opts.localesPath ?? "";
+  const [rows, setRows] = useState(() => splitLocations(current));
+  const checks = useLocationChecks(fs, session.data.root, rows);
   const [note, setNote] = useState<string | null>(null);
+  const joined = joinLocations(rows);
+  const dirty = joined !== joinLocations(splitLocations(current));
+  const allFound = rows.every((l, i) => !l.trim() || checks[i]?.kind === "found") && joined !== "";
+  useReportUnsaved(dirty);
   const save = () => {
-    const p = path.trim();
     // Only a path that differs from the detected one is an override.
-    const next = p && p !== detectedPath ? p : undefined;
+    const next = onlySaved || joined !== detectedPath ? joined : undefined;
     session.setProjectSetting({ localesPath: next });
-    if (!next) setPath(detectedPath);
+    if (!next) setRows(splitLocations(detectedPath));
     setNote(next || override ? "Saved. Written to .retrans/state.json on the next save." : "Using the detected path.");
   };
   return (
@@ -290,26 +299,28 @@ function ProjectGeneral({ session }: { session: ProjectSession }) {
         </Row>
       </Group>
       <Group label="Files" footer={note ? <span role="status">{note}</span> : "Takes effect when you reopen the project."}>
-        <Row label="Locales path" hint={`Detected: ${detectedPath || "none"}. Change it only if detection picked the wrong folder. Or a pattern with {locale} and {ns}, e.g. src/i18n/{ns}/{locale}.json or locales/{ns}.{locale}.json.`} htmlFor="locales-path">
-          <input
-            id="locales-path"
-            aria-label="Locales path"
-            className={`${fieldBase} w-52 font-mono`}
-            value={path}
-            onChange={(e) => setPath(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && save()}
-            placeholder="public/locales"
-          />
-          <button type="button" className={btnPrimary} onClick={save}>Save path</button>
+        <Row
+          stacked
+          label="Translation locations"
+          hint={onlySaved
+            ? "Where Retrans reads this project's translation files. Add a location for files kept somewhere else."
+            : `Detected: ${detectedPath.split("\n").join(", ") || "none"}. Change it only if detection picked the wrong folder, or add a location for files kept somewhere else.`}
+        >
+          <LocationsEditor root={session.data.root} locations={rows} checks={checks} onChange={setRows} />
+          <div className="mt-3 flex justify-end">
+            <button type="button" className={btnPrimary} onClick={save} disabled={!dirty || !allFound}>
+              Save locations
+            </button>
+          </div>
         </Row>
-        {override !== undefined && (
+        {override !== undefined && !onlySaved && (
           <Row label="Reset" hint="Go back to the folder Retrans detected.">
             <button
               type="button"
               className={btnRow}
               onClick={() => {
                 session.setProjectSetting({ localesPath: undefined });
-                setPath(detectedPath);
+                setRows(splitLocations(detectedPath));
                 setNote(`Reset to the detected path (${detectedPath}).`);
               }}
             >

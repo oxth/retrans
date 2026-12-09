@@ -106,14 +106,61 @@ describe("StartScreen", () => {
     expect(useApp.getState().session!.data.baseLocale).toBe("th");
   });
 
-  it('shows "No translations found here" with every format for an empty folder', async () => {
+  it('asks where the translations are, then shows "No translations found here" when cancelled', async () => {
     await setup(new MemoryFs({ "/project/readme.txt": "x" }));
     await userEvent.click(screen.getByRole("button", { name: "Open project" }));
+    const dlg = await screen.findByRole("dialog", { name: "Find translations" });
+    await userEvent.click(within(dlg).getByRole("button", { name: "Cancel" }));
     expect(await screen.findByText(NOTHING_FOUND)).toBeInTheDocument();
     // The message offers the next step, and can be dismissed.
     expect(screen.getByRole("button", { name: "Choose another folder…" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText(NOTHING_FOUND)).toBeNull();
+  });
+
+  it("Find translations: a chosen file fills the pattern, two locations open together and reopen by detection", async () => {
+    const fs = new MemoryFs({
+      "/project/app/features/widget/translation/en.json": '{"a":"A"}',
+      "/project/app/features/widget/translation/th.json": '{"a":"ก"}',
+      "/project/app/lib/i18n/locales/en/common.json": '{"c":"C"}',
+      "/project/app/lib/i18n/locales/th/common.json": '{"c":"ค"}',
+    });
+    expect(await detectProject(fs, "/project")).toBeNull();
+    pick.queue = ["/project", "/project/app/features/widget/translation/en.json"];
+    await setup(fs);
+    await userEvent.click(screen.getByRole("button", { name: "Open project" }));
+    const dlg = await screen.findByRole("dialog", { name: "Find translations" });
+    const next = within(dlg).getByRole("button", { name: "Continue…" });
+    expect(next).toBeDisabled();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Choose a file…" }));
+    expect(within(dlg).getByLabelText("Translation location")).toHaveValue("app/{ns}/{locale}.json");
+    expect(await within(dlg).findByText(/Found English \(en\), Thai \(th\) · 1 namespace · 1 keys/)).toBeInTheDocument();
+
+    await userEvent.click(within(dlg).getByRole("button", { name: "Add another location" }));
+    await userEvent.type(within(dlg).getByLabelText("Translation location 2"), "app/nothing-here");
+    expect(await within(dlg).findByText(/No translation files match this/)).toBeInTheDocument();
+    await userEvent.clear(within(dlg).getByLabelText("Translation location 2"));
+    await userEvent.type(within(dlg).getByLabelText("Translation location 2"), "app/lib/i18n/locales");
+    await waitFor(() => expect(within(dlg).getAllByText(/^Found /)).toHaveLength(2));
+    await userEvent.click(next);
+
+    const open = await screen.findByRole("dialog", { name: "Open project" });
+    await userEvent.selectOptions(within(open).getByLabelText(/base language/i), "en");
+    await userEvent.click(within(open).getByRole("button", { name: "Open" }));
+    await screen.findByRole("complementary", { name: "Sidebar" });
+    expect(useApp.getState().session!.data.namespaces).toEqual(["common", "features/widget/translation"]);
+    await waitFor(async () =>
+      expect(await detectProject(fs, "/project")).toMatchObject({ localesPath: "app/{ns}/{locale}.json\napp/lib/i18n/locales", locales: ["en", "th"] }),
+    );
+
+    // Settings shows the two locations as rows; the saved path is all that opens this project, so it can't be reset.
+    await userEvent.click(screen.getByRole("button", { name: "Open settings" }));
+    expect(screen.getByLabelText("Translation location 1")).toHaveValue("app/{ns}/{locale}.json");
+    expect(screen.getByLabelText("Translation location 2")).toHaveValue("app/lib/i18n/locales");
+    expect(screen.queryByRole("button", { name: "Reset to detected" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Save locations" })).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
   });
 
   it("wizard creates a workspace and opens it", async () => {
@@ -477,6 +524,8 @@ describe("opening a folder of Figma Variables files", () => {
     pick.value = "/empty";
     await setup(new MemoryFs({ "/empty/readme.txt": "hi" }));
     await userEvent.click(screen.getByRole("button", { name: "Open project" }));
+    const dlg = await screen.findByRole("dialog", { name: "Find translations" });
+    await userEvent.click(within(dlg).getByRole("button", { name: "Cancel" }));
     expect(await screen.findByText(NOTHING_FOUND)).toBeInTheDocument();
   });
 });
